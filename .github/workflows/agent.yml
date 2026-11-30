@@ -27,7 +27,12 @@ on:
           - previous
           - fresh
       commit_report:
-        description: "Commit REPORT.md to main when the agent wrote one"
+        description: "Commit only REPORT.md to main when the agent wrote one. Ignored when create_pr is true, so code changes are never pushed to main."
+        required: false
+        default: false
+        type: boolean
+      create_pr:
+        description: "When true, changes under foxnaught/ and tests/ are gated on unit tests and opened as a draft PR on a new branch. Workflow files, REPORT.md, and other paths are never committed, and nothing is pushed to main."
         required: false
         default: false
         type: boolean
@@ -42,12 +47,18 @@ concurrency:
 jobs:
   run-agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Extra headroom so the unit-test gate can run after the agent.
+    timeout-minutes: 15
     permissions:
       contents: write
       issues: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Prefer TASKPR_TOKEN when set so a later draft-PR push can trigger CI.
+          # Valid when the secret is unset: the expression falls back to github.token.
+          token: ${{ secrets.TASKPR_TOKEN || github.token }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -91,14 +102,102 @@ jobs:
           path: REPORT.md
           if-no-files-found: ignore
       - name: Commit report to main
-        if: ${{ inputs.commit_report == true && hashFiles('REPORT.md') != '' }}
+        if: ${{ inputs.commit_report == true && inputs.create_pr != true && hashFiles('REPORT.md') != '' }}
         run: |
           git config user.name "foxnaught-agent"
           git config user.email "foxnaught-agent@users.noreply.github.com"
-          git add REPORT.md
+          git add -- REPORT.md
           if git diff --cached --quiet; then
             echo "REPORT.md unchanged; nothing to commit"
           else
             git commit -m "Update REPORT.md (agent run ${{ github.run_id }})"
             git push
           fi
+      - name: Open draft PR for foxnaught/tests changes
+        if: ${{ inputs.create_pr == true }}
+        env:
+          GH_TOKEN: ${{ secrets.TASKPR_TOKEN || github.token }}
+          AGENT_PROMPT: ${{ inputs.prompt }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BRANCH: agent/run-${{ github.run_number }}-${{ github.run_id }}
+          PR_TITLE: "Agent run ${{ github.run_number }}: proposed foxnaught/tests changes"
+          HAS_TASKPR_TOKEN: ${{ secrets.TASKPR_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+
+          echo "Working tree (all paths):"
+          git status --porcelain
+          echo "Changes under foxnaught/ and tests/:"
+          git status --porcelain -- foxnaught tests
+
+          if [ -z "$(git status --porcelain -- foxnaught tests)" ]; then
+            echo "No changes under foxnaught/ or tests/; skipping draft PR"
+            exit 0
+          fi
+
+          echo "Running unit-test gate before opening a draft PR"
+          python -m unittest discover -s tests -v
+
+          case "$BRANCH" in
+            ''|main|master)
+              echo "Refusing to use unsafe branch name: ${BRANCH:-<empty>}"
+              exit 1
+              ;;
+          esac
+
+          git config user.name "foxnaught-agent"
+          git config user.email "foxnaught-agent@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          if [ "$(git rev-parse --abbrev-ref HEAD)" = "main" ]; then
+            echo "Still on main; refusing to commit or push"
+            exit 1
+          fi
+
+          git add -- foxnaught tests
+          if git diff --cached --quiet; then
+            echo "Nothing staged under foxnaught/ or tests/; skipping draft PR"
+            exit 0
+          fi
+
+          echo "Staged paths:"
+          git diff --cached --name-only
+          git commit -m "Apply agent changes from run ${{ github.run_number }} (${{ github.run_id }})"
+          git push -u origin "HEAD:refs/heads/${BRANCH}"
+
+          body="$RUNNER_TEMP/pr-body.md"
+          {
+            printf '%s\n' "## Agent draft PR"
+            printf '%s\n' ""
+            printf '%s\n' "This draft pull request was opened automatically by the Agent workflow."
+            printf '%s\n' "It contains only changes under \`foxnaught/\` and \`tests/\`."
+            printf '%s\n' "Workflow files, \`REPORT.md\`, and other paths are not included."
+            printf '%s\n' ""
+            printf '%s\n' "- **Workflow run:** ${RUN_URL}"
+            printf '%s\n' "- **Branch:** \`${BRANCH}\`"
+            printf '%s\n' ""
+            printf '%s\n' "### Prompt"
+            printf '%s\n' ""
+            printf '%s\n' '```'
+            printf '%s\n' "${AGENT_PROMPT:-}"
+            printf '%s\n' '```'
+            printf '%s\n' ""
+            if [ -f REPORT.md ]; then
+              printf '%s\n' "### Agent report excerpt"
+              printf '%s\n' ""
+              printf '%s\n' '```'
+              sed -n '1,80p' REPORT.md
+              printf '%s\n' '```'
+              printf '%s\n' ""
+            fi
+            printf '%s\n' "Please review the diff, wait for (or trigger) CI, and merge only if you are satisfied."
+            if [ "$HAS_TASKPR_TOKEN" != "true" ]; then
+              printf '%s\n' ""
+              printf '%s\n' "### CI note"
+              printf '%s\n' ""
+              printf '%s\n' "This PR was opened with the default \`GITHUB_TOKEN\`. GitHub does not auto-trigger workflows on pull requests created by \`GITHUB_TOKEN\`."
+              printf '%s\n' "To have CI run automatically, add a \`TASKPR_TOKEN\` repository secret (a PAT or GitHub App token with repo scope) and re-run with \`create_pr\`, or push a new commit / close and reopen this PR."
+            fi
+          } > "$body"
+
+          gh pr create --draft --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+            --title "$PR_TITLE" --body-file "$body"
