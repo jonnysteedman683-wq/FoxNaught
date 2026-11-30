@@ -61,6 +61,15 @@ class FileToolsTest(unittest.TestCase):
         names = [schema["function"]["name"] for schema in registry.schemas()]
         self.assertEqual(names, ["read_file", "write_file", "list_files"])
 
+    def test_write_file_exceeds_max_write_bytes(self) -> None:
+        write = make_write_file(self.base)
+        # MAX_WRITE_BYTES is 262_000; content of exactly MAX_WRITE_BYTES should succeed
+        ok = "x" * 262_000
+        self.assertIn("wrote", write("ok.txt", ok))
+        # Content exceeding MAX_WRITE_BYTES should be rejected
+        too_large = "x" * (262_000 + 1)
+        self.assertTrue(write("too_large.txt", too_large).startswith("Error: content exceeds the 262000-byte limit"))
+
 
 if __name__ == "__main__":
     unittest.main()
