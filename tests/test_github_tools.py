@@ -126,12 +126,23 @@ class ListIssuesTest(unittest.TestCase):
 
 
 class SearchIssuesTest(unittest.TestCase):
-    def test_passes_query_positionally(self) -> None:
+    def test_passes_query_positionally_with_separator(self) -> None:
         with mock.patch("foxnaught.gh.run_gh", return_value="[]") as run_gh_mock:
             self.assertEqual(search_issues("flaky test"), "(no matching issues)")
         call = run_gh_mock.call_args.args[0]
         self.assertEqual(call[0], "search")
-        self.assertIn("flaky test", call)
+        self.assertIn("--", call)
+        idx = call.index("--")
+        self.assertEqual(call[idx + 1:], ["flaky test"])
+
+    def test_passes_leading_dash_query_with_separator(self) -> None:
+        with mock.patch("foxnaught.gh.run_gh", return_value="[]") as run_gh_mock:
+            self.assertEqual(search_issues("-label:bug"), "(no matching issues)")
+        call = run_gh_mock.call_args.args[0]
+        self.assertEqual(call[0], "search")
+        self.assertIn("--", call)
+        idx = call.index("--")
+        self.assertEqual(call[idx + 1:], ["-label:bug"])
 
     def test_rejects_empty_query(self) -> None:
         self.assertTrue(search_issues("  ").startswith("Error:"))

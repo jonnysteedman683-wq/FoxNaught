@@ -96,6 +96,7 @@ def search_issues(query: str, limit: int = 20) -> str:
                 str(limit),
                 "--json",
                 "number,title,state,url",
+                "--",
                 query,
             ]
         )
