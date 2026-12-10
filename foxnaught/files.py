@@ -17,7 +17,9 @@ class SandboxError(ValueError):
 def _resolve_within(base_dir: str, path: str) -> str:
     base = os.path.realpath(base_dir)
     resolved = os.path.realpath(os.path.join(base, path))
-    if resolved != base and not resolved.startswith(base + os.sep):
+    # Normalize base to not have trailing separator for comparison
+    base_normalized = os.path.normpath(base)
+    if resolved != base_normalized and not resolved.startswith(base_normalized + os.sep):
         raise SandboxError(f"path {path!r} escapes the working directory")
     return resolved
 
