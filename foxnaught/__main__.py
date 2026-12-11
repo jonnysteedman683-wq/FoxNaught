@@ -243,6 +243,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.one_shot is not None and args.serve:
         parser.error("--one-shot and --serve are mutually exclusive")
 
+    # Validate --max-steps: must be a positive integer
+    if args.max_steps <= 0:
+        parser.error("--max-steps must be a positive integer (>= 1)")
+
     try:
         agent = build_agent(
             args.model,
