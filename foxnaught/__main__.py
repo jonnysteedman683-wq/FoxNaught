@@ -243,6 +243,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.one_shot is not None and args.serve:
         parser.error("--one-shot and --serve are mutually exclusive")
 
+    # Validate --longterm-max-chars: must be a non-negative integer
+    if args.longterm_max_chars is not None and args.longterm_max_chars < 0:
+        parser.error("--longterm-max-chars must be a non-negative integer (>= 0)")
+
     try:
         agent = build_agent(
             args.model,
