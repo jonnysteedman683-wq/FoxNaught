@@ -243,6 +243,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.one_shot is not None and args.serve:
         parser.error("--one-shot and --serve are mutually exclusive")
 
+    # Validate --history-char-budget: must be a non-negative integer
+    if args.history_char_budget is not None and args.history_char_budget < 0:
+        parser.error("--history-char-budget must be a non-negative integer (>= 0)")
+
     try:
         agent = build_agent(
             args.model,
