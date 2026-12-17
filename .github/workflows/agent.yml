@@ -114,6 +114,7 @@ jobs:
             git push
           fi
       - name: Open draft PR for foxnaught/tests changes
+        id: draft_pr
         if: ${{ inputs.create_pr == true }}
         env:
           GH_TOKEN: ${{ secrets.TASKPR_TOKEN || github.token }}
@@ -136,7 +137,33 @@ jobs:
           fi
 
           echo "Running unit-test gate before opening a draft PR"
-          python -m unittest discover -s tests -v
+          gate_log="$RUNNER_TEMP/unit-test-gate.log"
+          if ! python -m unittest discover -s tests -v 2>&1 | tee "$gate_log"; then
+            # The gate rejecting the agent's proposal is an expected outcome,
+            # not a broken workflow: keep the rejected diff for inspection,
+            # record why in the job summary, and finish without opening a PR.
+            git add -- foxnaught tests
+            git diff --cached --binary > "$RUNNER_TEMP/rejected-agent-changes.patch"
+            git reset -q
+            {
+              printf '%s\n' "## Agent changes rejected by the unit-test gate"
+              printf '%s\n' ""
+              printf '%s\n' "No draft PR was opened. The rejected diff is attached as the \`rejected-agent-changes\` artifact."
+              printf '%s\n' ""
+              printf '%s\n' "Changed paths:"
+              printf '%s\n' '```'
+              git status --porcelain -- foxnaught tests
+              printf '%s\n' '```'
+              printf '%s\n' "Test output (last 60 lines):"
+              printf '%s\n' '```'
+              tail -n 60 "$gate_log"
+              printf '%s\n' '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Agent changes rejected::Unit tests failed on the agent's proposed changes; no draft PR was opened. See the job summary and the rejected-agent-changes artifact."
+            echo "gate=rejected" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "gate=passed" >> "$GITHUB_OUTPUT"
 
           case "$BRANCH" in
             ''|main|master)
@@ -201,3 +228,10 @@ jobs:
 
           gh pr create --draft --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
             --title "$PR_TITLE" --body-file "$body"
+      - name: Upload rejected agent changes
+        if: ${{ always() && steps.draft_pr.outputs.gate == 'rejected' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rejected-agent-changes
+          path: ${{ runner.temp }}/rejected-agent-changes.patch
+          if-no-files-found: ignore
