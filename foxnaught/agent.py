@@ -72,7 +72,14 @@ class Agent:
         self.system_prompt = system_prompt
         self.memory_archive_path = memory_archive_path
         self.memory_archive_max_chars = memory_archive_max_chars
+        
+        # Validate max_steps: must be a positive integer
+        if not isinstance(max_steps, int) or max_steps <= 0:
+            raise ValueError(
+                f"max_steps must be a positive integer (>= 1), got {max_steps!r}"
+            )
         self.max_steps = max_steps
+        
         self.on_step = on_step
         self.history_limit = history_limit
         self.history_char_budget = history_char_budget
@@ -288,7 +295,7 @@ def archive_messages(
     """Append trimmed conversation messages to a markdown archive file.
 
     An empty ``messages`` list is a no-op. Text that cannot be encoded as
-    UTF-8 (e.g. lone surrogates from a decoded JSON escape) is written with
+    UTF-8 (e.g. lone surrogges from a decoded JSON escape) is written with
     backslash escapes instead of aborting the trim that triggered the archive.
     """
     if not messages:
