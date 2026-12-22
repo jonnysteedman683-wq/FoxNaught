@@ -40,6 +40,8 @@ def run_gh(arguments: list[str]) -> str:
         raise GHToolError(f"gh timed out after {GH_TIMEOUT_SECONDS}s") from exc
     if completed.returncode != 0:
         detail = completed.stderr.strip() or completed.stdout.strip()
+        if not detail:
+            detail = "unknown error"
         raise GHToolError(f"gh failed: {detail}")
     return completed.stdout
 
@@ -71,6 +73,19 @@ def list_issues(state: str = "open", limit: int = 20) -> str:
         items = json.loads(output)
     except json.JSONDecodeError:
         return "Error: unexpected gh output"
+    if not isinstance(items, list):
+        return "Error: gh output is not a JSON array"
+    for item in items:
+        if not all(k in item for k in ("number", "title", "state", "url")):
+            return "Error: gh output has missing required fields"
+        if not isinstance(item["number"], int):
+            return "Error: issue number must be an integer"
+        if not isinstance(item["title"], str):
+            return "Error: issue title must be a string"
+        if not isinstance(item["state"], str):
+            return "Error: issue state must be a string"
+        if not isinstance(item["url"], str):
+            return "Error: issue URL must be a string"
     if not items:
         return f"(no {state} issues)"
     return "\n".join(
@@ -106,6 +121,19 @@ def search_issues(query: str, limit: int = 20) -> str:
         items = json.loads(output)
     except json.JSONDecodeError:
         return "Error: unexpected gh output"
+    if not isinstance(items, list):
+        return "Error: gh output is not a JSON array"
+    for item in items:
+        if not all(k in item for k in ("number", "title", "state", "url")):
+            return "Error: gh output has missing required fields"
+        if not isinstance(item["number"], int):
+            return "Error: issue number must be an integer"
+        if not isinstance(item["title"], str):
+            return "Error: issue title must be a string"
+        if not isinstance(item["state"], str):
+            return "Error: issue state must be a string"
+        if not isinstance(item["url"], str):
+            return "Error: issue URL must be a string"
     if not items:
         return "(no matching issues)"
     return "\n".join(
@@ -138,6 +166,8 @@ def create_issue(title: str, body: str, labels: list[str] | None = None) -> str:
             if isinstance(label, str) and label.strip()
         ][:MAX_LABELS]
         for label in clean_labels:
+            if len(label) > 100:
+                return "Error: label exceeds 100 characters"
             arguments += ["--label", label]
         url = run_gh(arguments).strip()
     except GHToolError as exc:
