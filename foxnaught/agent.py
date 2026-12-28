@@ -23,6 +23,10 @@ from .longterm import (
 from .tools import ToolRegistry
 
 DEFAULT_MAX_STEPS = 16
+# Stored in place of an empty final reply: the Mistral API rejects an assistant
+# message that has neither content nor tool calls, so one saved to memory would
+# fail every later turn that sends the history back.
+EMPTY_REPLY_PLACEHOLDER = "(no reply)"
 DEFAULT_HISTORY_LIMIT = 20
 DEFAULT_HISTORY_CHAR_BUDGET = 50_000
 ARCHIVE_LINE_CAP = 2_000
@@ -134,7 +138,7 @@ class Agent:
                 response = self.client.chat(self.history, self.registry.schemas())
                 message = response.message
                 if not message.tool_calls:
-                    self.history.append(message)
+                    self.history.append(_storable_reply(message))
                     self._trim_history(archive=True)
                     return message.content or ""
                 self.history.append(message)
@@ -225,10 +229,11 @@ class Agent:
                     content="".join(content_parts) or None,
                     tool_calls=list(tool_acc.values()) or None,
                 )
-                self.history.append(message)
                 if not message.tool_calls:
+                    self.history.append(_storable_reply(message))
                     self._trim_history(archive=True)
                     return message.content or ""
+                self.history.append(message)
                 for call in message.tool_calls:
                     self._execute_call(call)
             raise RuntimeError(
@@ -378,6 +383,17 @@ def compact_archive(path: str, max_chars: int) -> None:
     os.replace(tmp_path, path)
 
 
+def _is_empty_assistant(message: Message) -> bool:
+    return message.role == "assistant" and not message.content and not message.tool_calls
+
+
+def _storable_reply(message: Message) -> Message:
+    """Return the final reply as it may be kept in history and sent back later."""
+    if _is_empty_assistant(message):
+        return Message(role="assistant", content=EMPTY_REPLY_PLACEHOLDER)
+    return message
+
+
 def save_history(agent: Agent, path: str) -> None:
     """Write the agent conversation history and run bookkeeping to a JSON file."""
     data = {
@@ -454,7 +470,10 @@ def load_history(agent: Agent, path: str) -> None:
         raw_messages = data
     if not isinstance(raw_messages, list) or not raw_messages:
         raise ValueError(f"history file {path!r} must contain a non-empty list")
-    messages = [_history_message(entry, index, path) for index, entry in enumerate(raw_messages)]
+    messages = [
+        _storable_reply(_history_message(entry, index, path))
+        for index, entry in enumerate(raw_messages)
+    ]
     if messages[0].role != "system":
         messages.insert(0, Message(role="system", content=agent.system_prompt))
     agent.runs = runs
