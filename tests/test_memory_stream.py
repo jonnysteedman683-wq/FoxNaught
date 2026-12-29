@@ -257,6 +257,37 @@ class StreamingAgentTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "exceeded 2 tool steps"):
             agent.run_turn_stream("loop")
+        self.assertEqual([m.role for m in agent.history], ["system"])
+
+    def test_stream_step_limit_ends_with_tool_free_summary(self) -> None:
+        agent = make_agent()
+        agent.max_steps = 2
+        tool_turn = events_from_chunks(
+            [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_loop",
+                                "type": "function",
+                                "function": {"name": "calculate", "arguments": '{"expression": "1+1"}'},
+                            }
+                        ]
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        )
+        summary = events_from_chunks([{"delta": {"content": "did two sums"}, "finish_reason": "stop"}])
+        agent.client.chat_stream.side_effect = [tool_turn, tool_turn, summary]
+        seen: list[str] = []
+        self.assertEqual(agent.run_turn_stream("loop", on_delta=seen.append), "did two sums")
+        self.assertEqual(seen, ["did two sums"])
+        final_call = agent.client.chat_stream.call_args_list[-1]
+        self.assertEqual(final_call.kwargs.get("tool_choice"), "none")
+        self.assertTrue(agent.history[-2].content.startswith("[step limit]"))
+        self.assertEqual(agent.history[-1].content, "did two sums")
 
     def test_stream_propagates_mistral_error(self) -> None:
         from foxnaught.client import MistralError

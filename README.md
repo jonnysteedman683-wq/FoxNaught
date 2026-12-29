@@ -165,7 +165,7 @@ curl -s -X POST localhost:8080/chat \
   Trigger it manually from the Actions tab with:
   - **prompt** — what the agent should do (default: review the repo and write `REPORT.md`)
   - **continue_from** — `previous` (default) resumes the last run's conversation via the `agent-memory` artifact; `fresh` starts clean
-  - **max_steps** — maximum tool steps per turn (default 16; raise it for prompts that need to read a lot of the repo)
+  - **max_steps** — maximum tool steps per turn (default 16; raise it for prompts that need to read a lot of the repo). When a turn uses them all, the agent is asked once more, with tools off, for a short summary of what it did and what is left; the run only fails if it still asks for tools.
   - **commit_report** — opt-in commit of `REPORT.md` back to `main`
   Both `REPORT.md` and the conversation memory (including the verbatim archive
   and distilled long-term memory) are uploaded as run artifacts.

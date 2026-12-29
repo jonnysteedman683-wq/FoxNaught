@@ -203,28 +203,45 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(agent.run_turn("use it"), "done")
         self.assertEqual(agent.history[3].content, "Error: unknown tool: no_such_tool")
 
-    def test_exceeding_max_steps_raises(self) -> None:
-        def looping_response() -> ChatResponse:
-            return ChatResponse(
-                message=Message(
-                    role="assistant",
-                    content=None,
-                    tool_calls=[
-                        {
-                            "id": "call_x",
-                            "type": "function",
-                            "function": {"name": "now_utc", "arguments": None},
-                        }
-                    ],
-                )
+    @staticmethod
+    def looping_response() -> ChatResponse:
+        return ChatResponse(
+            message=Message(
+                role="assistant",
+                content=None,
+                tool_calls=[
+                    {
+                        "id": "call_x",
+                        "type": "function",
+                        "function": {"name": "now_utc", "arguments": None},
+                    }
+                ],
             )
+        )
 
-        responses = [looping_response() for _ in range(3)]
+    def test_step_limit_ends_with_tool_free_summary(self) -> None:
+        responses = [self.looping_response() for _ in range(3)]
+        responses.append(ChatResponse(message=Message(role="assistant", content="summary")))
         agent = self.make_agent(responses)
         agent.max_steps = 3
-        with self.assertRaises(RuntimeError):
+        self.assertEqual(agent.run_turn("loop"), "summary")
+        final_call = agent.client.chat.call_args_list[-1]
+        self.assertEqual(final_call.kwargs.get("tool_choice"), "none")
+        note = agent.history[-2]
+        self.assertEqual(note.role, "user")
+        self.assertTrue(note.content.startswith("[step limit]"))
+        self.assertIn("3 tool steps", note.content)
+        self.assertEqual(agent.history[-1].content, "summary")
+        self.assertEqual(agent.client.chat.call_count, 4)
+
+    def test_step_limit_still_wanting_tools_raises(self) -> None:
+        responses = [self.looping_response() for _ in range(4)]
+        agent = self.make_agent(responses)
+        agent.max_steps = 3
+        with self.assertRaisesRegex(RuntimeError, "exceeded 3 tool steps"):
             agent.run_turn("loop")
         self.assertEqual([m.role for m in agent.history], ["system"])
+        self.assertEqual(agent.client.chat.call_count, 4)
 
     def test_failed_turn_rolls_back_history(self) -> None:
         agent = self.make_agent([])

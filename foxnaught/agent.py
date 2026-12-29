@@ -27,6 +27,13 @@ DEFAULT_MAX_STEPS = 16
 # message that has neither content nor tool calls, so one saved to memory would
 # fail every later turn that sends the history back.
 EMPTY_REPLY_PLACEHOLDER = "(no reply)"
+# Sent when a turn has used every tool step. The model then answers once more
+# with tools switched off, so the turn ends with a reply instead of an error.
+STEP_LIMIT_NOTE = (
+    "[step limit] You have used all {max_steps} tool steps for this turn. "
+    "Do not call any more tools. Reply now with a short summary of what you "
+    "did, what you found, and what is still left to do."
+)
 DEFAULT_HISTORY_LIMIT = 20
 DEFAULT_HISTORY_CHAR_BUDGET = 50_000
 ARCHIVE_LINE_CAP = 2_000
@@ -144,12 +151,27 @@ class Agent:
                 self.history.append(message)
                 for call in message.tool_calls:
                     self._execute_call(call)
-            raise RuntimeError(
-                f"agent exceeded {self.max_steps} tool steps without producing a reply"
+            self.history.append(self._step_limit_note())
+            response = self.client.chat(
+                self.history, self.registry.schemas(), tool_choice="none"
             )
+            return self._finish_after_step_limit(response.message)
         except Exception:
             del self.history[checkpoint:]
             raise
+
+    def _step_limit_note(self) -> Message:
+        return Message(role="user", content=STEP_LIMIT_NOTE.format(max_steps=self.max_steps))
+
+    def _finish_after_step_limit(self, message: Message) -> str:
+        """Keep the tool-free final reply, or fail if the model still wants tools."""
+        if message.tool_calls:
+            raise RuntimeError(
+                f"agent exceeded {self.max_steps} tool steps without producing a reply"
+            )
+        self.history.append(_storable_reply(message))
+        self._trim_history(archive=True)
+        return message.content or ""
 
     def _trim_history(self, archive: bool = False) -> None:
         """Keep the system prompt plus recent history within count and char limits.
@@ -236,8 +258,24 @@ class Agent:
                 self.history.append(message)
                 for call in message.tool_calls:
                     self._execute_call(call)
-            raise RuntimeError(
-                f"agent exceeded {self.max_steps} tool steps without producing a reply"
+            self.history.append(self._step_limit_note())
+            content_parts = []
+            tool_acc = {}
+            for event in self.client.chat_stream(self.history, schemas, tool_choice="none"):
+                delta = event.delta
+                piece = delta.get("content")
+                if piece and on_delta is not None:
+                    on_delta(piece)
+                if piece:
+                    content_parts.append(piece)
+                for partial in delta.get("tool_calls") or []:
+                    self._merge_partial_tool_call(tool_acc, partial)
+            return self._finish_after_step_limit(
+                Message(
+                    role="assistant",
+                    content="".join(content_parts) or None,
+                    tool_calls=list(tool_acc.values()) or None,
+                )
             )
         except Exception:
             del self.history[checkpoint:]
