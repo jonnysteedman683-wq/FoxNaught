@@ -95,8 +95,9 @@ class MistralClient:
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> ChatResponse:
-        request = self._build_request(messages, tools)
+        request = self._build_request(messages, tools, tool_choice=tool_choice)
         response = self._open_with_retries(request)
         try:
             body = json.loads(response.read().decode("utf-8"))
@@ -108,9 +109,10 @@ class MistralClient:
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | None = None,
     ) -> Iterator[StreamEvent]:
         """Yield StreamEvent chunks from a server-sent-events completion."""
-        request = self._build_request(messages, tools, stream=True)
+        request = self._build_request(messages, tools, stream=True, tool_choice=tool_choice)
         response = self._open_with_retries(request)
         try:
             for raw_line in response:
@@ -140,6 +142,7 @@ class MistralClient:
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         stream: bool = False,
+        tool_choice: str | None = None,
     ) -> urllib.request.Request:
         payload: dict[str, Any] = {
             "model": self.model,
@@ -147,6 +150,8 @@ class MistralClient:
         }
         if tools:
             payload["tools"] = tools
+            if tool_choice:
+                payload["tool_choice"] = tool_choice
         if stream:
             payload["stream"] = True
         return urllib.request.Request(

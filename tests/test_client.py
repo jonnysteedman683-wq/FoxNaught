@@ -54,8 +54,21 @@ class MistralClientTest(unittest.TestCase):
         self.assertEqual(payload["model"], "mistral-small-latest")
         self.assertEqual(payload["messages"][0], {"role": "user", "content": "hello"})
         self.assertNotIn("tools", payload)
+        self.assertNotIn("tool_choice", payload)
         self.assertEqual(result.message.content, "hi there")
         self.assertEqual(result.finish_reason, "stop")
+
+    def test_chat_sends_tool_choice_with_tools(self) -> None:
+        body = json.dumps(
+            {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}]}
+        ).encode()
+        tools = [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value = make_response(body)
+            self.client.chat([Message(role="user", content="hello")], tools, tool_choice="none")
+        payload = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(payload["tools"], tools)
+        self.assertEqual(payload["tool_choice"], "none")
 
     def test_chat_omits_tools_when_empty(self) -> None:
         body = json.dumps(
