@@ -247,6 +247,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.max_steps <= 0:
         parser.error("--max-steps must be a positive integer (>= 1)")
 
+    # Validate --history-limit: must be non-negative or 0 to disable
+    if args.history_limit < 0:
+        parser.error("--history-limit must be a non-negative integer (>= 0)")
+
+    # Validate --history-char-budget: must be non-negative or 0 to disable
+    if args.history_char_budget < 0:
+        parser.error("--history-char-budget must be a non-negative integer (>= 0)")
+
     try:
         agent = build_agent(
             args.model,
